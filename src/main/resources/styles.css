@@ -1,0 +1,53 @@
+.root {
+    -fx-font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    -fx-background-color: #111111;
+}
+.top-bar, .bottom-bar, .media-panel {
+    -fx-background-color: rgba(20, 20, 20, 0.88);
+    -fx-padding: 10;
+    -fx-spacing: 10;
+}
+.button {
+    -fx-font-size: 14px;
+    -fx-padding: 8 14 8 14;
+    -fx-background-radius: 8;
+}
+.record-button {
+    -fx-background-color: #a91515;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+.stop-button {
+    -fx-background-color: #262626;
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
+.status-label {
+    -fx-text-fill: white;
+    -fx-font-size: 13px;
+}
+.countdown {
+    -fx-text-fill: white;
+    -fx-font-size: 96px;
+    -fx-font-weight: bold;
+    -fx-effect: dropshadow(gaussian, black, 20, 0.6, 0, 0);
+}
+.measure-highlight {
+    -fx-fill: rgba(255, 222, 0, 0.34);
+    -fx-stroke: rgba(255, 170, 0, 0.95);
+    -fx-stroke-width: 3;
+    -fx-arc-width: 10;
+    -fx-arc-height: 10;
+}
+.pdf-scroll {
+    -fx-background: #111111;
+    -fx-background-color: #111111;
+}
+.page-pane {
+    -fx-background-color: white;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.6), 18, 0.25, 0, 3);
+}
+.media-title {
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+}
