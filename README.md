@@ -6,13 +6,8 @@ ScorePointer is a monolithic Spring Boot desktop application that uses JavaFX to
 - Load an audio or video multimedia file.
 - Show a small media player at the bottom center.
 - Play, pause, and stop the multimedia.
-- Highlight a single selected measure at a time.
-- Select/create a highlighted measure by clicking the PDF page.
-- Keep only one highlight visible at a time.
 - Use a compact click-based highlight box sized for one measure area.
-- Enable `Record` only after both PDF and multimedia are loaded.
-- Start recording after a `3, 2, 1` countdown, automatically restart/play the multimedia, and highlight the first measure.
-- Stop recording and export the result as an MP4 file.
+- `Record` the screen while the Multimedia is playing, allowing us to follow and highlight the score.
 
 ## Important implementation note about measures
 
