@@ -67,3 +67,18 @@
     -fx-text-fill: #dddddd;
     -fx-font-size: 13px;
 }
+.page-navigation-bar {
+    -fx-background-color: rgba(18, 18, 18, 0.92);
+    -fx-padding: 9 18 9 18;
+    -fx-spacing: 12;
+}
+.page-indicator {
+    -fx-text-fill: white;
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+    -fx-min-width: 92px;
+}
+.page-slider {
+    -fx-pref-width: 520px;
+    -fx-max-width: 720px;
+}

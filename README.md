@@ -3,13 +3,15 @@
 ScorePointer is a monolithic Spring Boot desktop application that uses JavaFX to:
 
 - Load and preview a PDF music score in the main screen.
+- Show only one PDF page at a time.
+- Navigate PDF pages with the Left/Right arrow keys or the bottom page slider.
 - Load an audio or video multimedia file.
 - Show a small media player at the bottom center.
 - Play, pause, and stop the multimedia.
 - Highlight a single selected measure at a time.
 - Select/create a highlighted measure by clicking the PDF page.
 - Keep only one highlight visible at a time.
-- Use a compact click-based highlight box sized for one measure area.
+- Use a soft elliptical gradient highlight sized for one approximate measure area.
 - Enable `Record` only after both PDF and multimedia are loaded.
 - Start recording after a `3, 2, 1` countdown, automatically restart/play the multimedia, and highlight the first measure.
 - Stop recording, choose the output file name and location immediately, and export the result as an MP4 file with a progress bar and estimated time left.
@@ -24,6 +26,10 @@ Automatic detection of music measures in arbitrary score PDFs is a computer-visi
 4. Only one highlight is visible at a time.
 
 If playback starts and no measure has been clicked yet, ScorePointer creates a first default marker near the top-left of page 1 so the specification behavior still starts with a highlighted first measure.
+
+## PDF page navigation
+
+ScorePointer displays a single PDF page at a time. Use the Right arrow key to go to the next page, the Left arrow key to go to the previous page, or drag the page slider at the bottom of the PDF viewer.
 
 ## Requirements
 

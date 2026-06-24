@@ -11,6 +11,9 @@ import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.Node;
 import javafx.scene.media.Media;
 import javafx.scene.media.MediaPlayer;
 import javafx.scene.media.MediaView;
@@ -49,6 +52,10 @@ public class ScorePointerUi {
     private StackPane screen;
     private ScrollPane pdfScroll;
     private VBox pagesBox;
+    private BorderPane pdfViewer;
+    private HBox pageNavigationBar;
+    private Slider pageSlider;
+    private Label pageIndicatorLabel;
     private HBox topBar;
     private HBox bottomBar;
     private Button loadPdfButton;
@@ -83,6 +90,8 @@ public class ScorePointerUi {
     private final List<PdfPageView> pageViews = new ArrayList<>();
     private final List<MeasureMarker> markers = new ArrayList<>();
     private int selectedMeasureIndex = -1;
+    private int currentPageIndex = 0;
+    private boolean updatingPageSlider = false;
 
     public ScorePointerUi(PdfService pdfService, RecordingService recordingService) {
         this.pdfService = pdfService;
@@ -94,6 +103,7 @@ public class ScorePointerUi {
         buildUi();
         Scene scene = new Scene(screen, 1280, 800);
         scene.getStylesheets().add(getClass().getResource("/styles.css").toExternalForm());
+        scene.addEventFilter(KeyEvent.KEY_PRESSED, this::handlePageNavigationKey);
         stage.setTitle("ScorePointer");
         stage.setScene(scene);
         stage.setMaximized(true);
@@ -121,12 +131,39 @@ public class ScorePointerUi {
 
         pagesBox = new VBox(22);
         pagesBox.setPadding(new Insets(22));
-        pagesBox.setAlignment(Pos.TOP_CENTER);
+        pagesBox.setAlignment(Pos.CENTER);
         pdfScroll = new ScrollPane(pagesBox);
         pdfScroll.getStyleClass().add("pdf-scroll");
         pdfScroll.setFitToWidth(true);
         pdfScroll.setPannable(true);
-        layout.setCenter(pdfScroll);
+
+        pageIndicatorLabel = new Label("No PDF loaded");
+        pageIndicatorLabel.getStyleClass().add("page-indicator");
+        pageSlider = new Slider(1, 1, 1);
+        pageSlider.getStyleClass().add("page-slider");
+        pageSlider.setDisable(true);
+        pageSlider.setShowTickMarks(true);
+        pageSlider.setShowTickLabels(false);
+        pageSlider.setMajorTickUnit(1);
+        pageSlider.setBlockIncrement(1);
+        pageSlider.valueProperty().addListener((observable, oldValue, newValue) -> {
+            if (updatingPageSlider || pageViews.isEmpty()) {
+                return;
+            }
+            int targetPage = (int) Math.round(newValue.doubleValue()) - 1;
+            showPage(targetPage);
+        });
+        HBox.setHgrow(pageSlider, Priority.ALWAYS);
+        pageNavigationBar = new HBox(12, pageIndicatorLabel, pageSlider);
+        pageNavigationBar.getStyleClass().add("page-navigation-bar");
+        pageNavigationBar.setAlignment(Pos.CENTER);
+        pageNavigationBar.setVisible(false);
+        pageNavigationBar.setManaged(false);
+
+        pdfViewer = new BorderPane();
+        pdfViewer.setCenter(pdfScroll);
+        pdfViewer.setBottom(pageNavigationBar);
+        layout.setCenter(pdfViewer);
 
         loadPdfButton = new Button("Load PDF score");
         loadPdfButton.setOnAction(event -> loadPdf());
@@ -195,10 +232,102 @@ public class ScorePointerUi {
             pagePane.prefWidthProperty().bind(imageView.fitWidthProperty());
             pagePane.prefHeightProperty().bind(imageView.fitWidthProperty().multiply(pageImage.getHeight() / pageImage.getWidth()));
             pageViews.add(new PdfPageView(i, pagePane, imageView, highlight));
-            pagesBox.getChildren().add(pagePane);
         }
-        status("PDF loaded: " + file.getName() + ". Click a measure to highlight it.");
+        currentPageIndex = 0;
+        configurePageSlider();
+        showPage(0);
+        status("PDF loaded: " + file.getName() + ". Click a measure to highlight it. Use Left/Right arrows or the slider to change pages.");
         updateControls();
+    }
+
+
+    private void configurePageSlider() {
+        updatingPageSlider = true;
+        try {
+            int totalPages = Math.max(1, pageViews.size());
+            pageSlider.setMin(1);
+            pageSlider.setMax(totalPages);
+            pageSlider.setValue(pageViews.isEmpty() ? 1 : currentPageIndex + 1);
+            pageSlider.setDisable(pageViews.size() <= 1);
+            pageNavigationBar.setVisible(!pageViews.isEmpty());
+            pageNavigationBar.setManaged(!pageViews.isEmpty());
+            updatePageIndicator();
+        } finally {
+            updatingPageSlider = false;
+        }
+    }
+
+    private void showPage(int pageIndex) {
+        if (pageViews.isEmpty()) {
+            pagesBox.getChildren().clear();
+            updatePageIndicator();
+            return;
+        }
+
+        int targetIndex = Math.max(0, Math.min(pageIndex, pageViews.size() - 1));
+        currentPageIndex = targetIndex;
+
+        PdfPageView currentPage = pageViews.get(targetIndex);
+        if (pagesBox.getChildren().isEmpty() || pagesBox.getChildren().get(0) != currentPage.pane) {
+            pagesBox.getChildren().setAll(currentPage.pane);
+        }
+        pdfScroll.setVvalue(0);
+        syncSliderToCurrentPage();
+        updatePageIndicator();
+        refreshCurrentPageHighlight();
+        currentPage.pane.requestFocus();
+    }
+
+    private void syncSliderToCurrentPage() {
+        if (pageSlider == null) {
+            return;
+        }
+        updatingPageSlider = true;
+        try {
+            pageSlider.setValue(currentPageIndex + 1);
+        } finally {
+            updatingPageSlider = false;
+        }
+    }
+
+    private void updatePageIndicator() {
+        if (pageIndicatorLabel == null) {
+            return;
+        }
+        if (pageViews.isEmpty()) {
+            pageIndicatorLabel.setText("No PDF loaded");
+        } else {
+            pageIndicatorLabel.setText("Page " + (currentPageIndex + 1) + " / " + pageViews.size());
+        }
+    }
+
+    private void goToNextPage() {
+        if (currentPageIndex < pageViews.size() - 1) {
+            showPage(currentPageIndex + 1);
+        }
+    }
+
+    private void goToPreviousPage() {
+        if (currentPageIndex > 0) {
+            showPage(currentPageIndex - 1);
+        }
+    }
+
+    private void handlePageNavigationKey(KeyEvent event) {
+        if (pageViews.isEmpty()) {
+            return;
+        }
+        Node focusOwner = stage.getScene() == null ? null : stage.getScene().getFocusOwner();
+        if (focusOwner instanceof TextInputControl) {
+            return;
+        }
+        if (event.getCode() == KeyCode.RIGHT) {
+            goToNextPage();
+            event.consume();
+        } else if (event.getCode() == KeyCode.LEFT) {
+            goToPreviousPage();
+            event.consume();
+        }
     }
 
     private void chooseMediaSource() {
@@ -460,10 +589,25 @@ public class ScorePointerUi {
             return;
         }
         selectedMeasureIndex = index;
+        MeasureMarker marker = markers.get(index);
+        if (marker.pageIndex() != currentPageIndex) {
+            showPage(marker.pageIndex());
+        } else {
+            refreshCurrentPageHighlight();
+        }
+    }
+
+    private void refreshCurrentPageHighlight() {
         for (PdfPageView view : pageViews) {
             view.highlight.setVisible(false);
         }
-        MeasureMarker marker = markers.get(index);
+        if (selectedMeasureIndex < 0 || selectedMeasureIndex >= markers.size() || pageViews.isEmpty()) {
+            return;
+        }
+        MeasureMarker marker = markers.get(selectedMeasureIndex);
+        if (marker.pageIndex() != currentPageIndex) {
+            return;
+        }
         PdfPageView page = pageViews.get(marker.pageIndex());
         page.highlight.setCenterX(marker.x() + marker.width() / 2.0);
         page.highlight.setCenterY(marker.y() + marker.height() / 2.0);
