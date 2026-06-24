@@ -17,7 +17,6 @@ import javafx.scene.media.MediaView;
 import javafx.scene.shape.Ellipse;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
-import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
@@ -400,8 +399,8 @@ public class ScorePointerUi {
         mediaPanel.setPrefSize(480, 360);
         mediaPanel.setMaxSize(480, 360);
         screen.getChildren().add(mediaPanel);
-        StackPane.setAlignment(mediaPanel, Pos.BOTTOM_CENTER);
-        StackPane.setMargin(mediaPanel, new Insets(0, 0, 82, 0));
+        StackPane.setAlignment(mediaPanel, Pos.CENTER_RIGHT);
+        StackPane.setMargin(mediaPanel, new Insets(0, 50, 82, 0));
     }
 
     private void removeMediaPanel() {
@@ -545,10 +544,11 @@ public class ScorePointerUi {
                 Platform.runLater(() -> updateExportProgress(progress))
         );
 
-        DirectoryChooser chooser = new DirectoryChooser();
-        chooser.setTitle("Choose recording output directory");
-        File selectedDirectory = chooser.showDialog(stage);
-        File destination = selectedDirectory == null ? null : createDefaultRecordingDestination(selectedDirectory);
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Save recording as");
+        chooser.setInitialFileName(createDefaultRecordingFileName());
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("MP4 video", "*.mp4"));
+        File destination = normalizeMp4Destination(chooser.showSaveDialog(stage));
 
         if (destination == null) {
             generationFuture.whenComplete((temporaryRecording, throwable) -> {
@@ -649,9 +649,20 @@ public class ScorePointerUi {
         updateControls();
     }
 
-    private static File createDefaultRecordingDestination(File selectedDirectory) {
+    private static String createDefaultRecordingFileName() {
         String timestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now());
-        return new File(selectedDirectory, "scorepointer-recording-" + timestamp + ".mp4");
+        return "scorepointer-recording-" + timestamp + ".mp4";
+    }
+
+    private static File normalizeMp4Destination(File destination) {
+        if (destination == null) {
+            return null;
+        }
+        String path = destination.getAbsolutePath();
+        if (path.toLowerCase().endsWith(".mp4")) {
+            return destination;
+        }
+        return new File(path + ".mp4");
     }
 
     private static String formatDuration(long seconds) {

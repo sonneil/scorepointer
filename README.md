@@ -12,7 +12,7 @@ ScorePointer is a monolithic Spring Boot desktop application that uses JavaFX to
 - Use a compact click-based highlight box sized for one measure area.
 - Enable `Record` only after both PDF and multimedia are loaded.
 - Start recording after a `3, 2, 1` countdown, automatically restart/play the multimedia, and highlight the first measure.
-- Stop recording, choose an output directory immediately, and export the result as an MP4 file with a progress bar and estimated time left.
+- Stop recording, choose the output file name and location immediately, and export the result as an MP4 file with a progress bar and estimated time left.
 
 ## Important implementation note about measures
 
@@ -85,7 +85,7 @@ The recorder captures the ScorePointer window content, including:
 
 Audio is taken from the loaded multimedia file and encoded into the MP4 recording. For best sync, the app restarts the multimedia from `00:00` right after the countdown and starts recording at the same moment.
 
-When you press **Stop Recording**, ScorePointer immediately stops the capture session and starts final MP4 generation on a background thread. While that background process is already running, the app asks you to choose the output directory. After you choose the directory, a modal progress overlay appears with real-time generation progress and an estimated time remaining. The generated file name is timestamped, for example `scorepointer-recording-20260623-181500.mp4`.
+When you press **Stop Recording**, ScorePointer immediately stops the capture session and starts final MP4 generation on a background thread. While that background process is already running, the app opens a Save As dialog so you can choose both the output folder and the MP4 file name. After you choose the destination file, a modal progress overlay appears with real-time generation progress and an estimated time remaining. The default generated file name is timestamped, for example `scorepointer-recording-20260623-181500.mp4`.
 
 ## Project structure
 
