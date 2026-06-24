@@ -33,11 +33,9 @@
     -fx-effect: dropshadow(gaussian, black, 20, 0.6, 0, 0);
 }
 .measure-highlight {
-    -fx-fill: rgba(255, 222, 0, 0.34);
-    -fx-stroke: rgba(255, 170, 0, 0.95);
-    -fx-stroke-width: 3;
-    -fx-arc-width: 10;
-    -fx-arc-height: 10;
+    -fx-fill: radial-gradient(center 50% 50%, radius 72%, rgba(255, 230, 0, 0.58) 0%, rgba(255, 215, 0, 0.32) 38%, rgba(255, 180, 0, 0.12) 72%, rgba(255, 180, 0, 0.0) 100%);
+    -fx-stroke: rgba(255, 190, 0, 0.18);
+    -fx-stroke-width: 1.5;
 }
 .pdf-scroll {
     -fx-background: #111111;

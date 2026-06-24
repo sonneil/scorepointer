@@ -160,3 +160,8 @@ mvn clean package -DskipTests -Dscorepointer.ytdlp.skip=true
 ```
 
 When skipped, ScorePointer falls back to an existing `yt-dlp` executable available on the system PATH.
+
+
+## Highlight style
+
+Click a measure area on the PDF to place a soft elliptical gradient highlight. The center is brighter and the edges fade out, so it points to the approximate measure without covering too much notation. Only one highlight is visible at a time.

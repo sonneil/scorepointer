@@ -14,7 +14,7 @@ import javafx.scene.layout.*;
 import javafx.scene.media.Media;
 import javafx.scene.media.MediaPlayer;
 import javafx.scene.media.MediaView;
-import javafx.scene.shape.Rectangle;
+import javafx.scene.shape.Ellipse;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
 import javafx.stage.DirectoryChooser;
@@ -177,7 +177,7 @@ public class ScorePointerUi {
             imageView.setPreserveRatio(true);
             imageView.setFitWidth(980);
 
-            Rectangle highlight = new Rectangle();
+            Ellipse highlight = new Ellipse();
             highlight.getStyleClass().add("measure-highlight");
             highlight.setManaged(false);
             highlight.setVisible(false);
@@ -466,10 +466,10 @@ public class ScorePointerUi {
         }
         MeasureMarker marker = markers.get(index);
         PdfPageView page = pageViews.get(marker.pageIndex());
-        page.highlight.setX(marker.x());
-        page.highlight.setY(marker.y());
-        page.highlight.setWidth(marker.width());
-        page.highlight.setHeight(marker.height());
+        page.highlight.setCenterX(marker.x() + marker.width() / 2.0);
+        page.highlight.setCenterY(marker.y() + marker.height() / 2.0);
+        page.highlight.setRadiusX(marker.width() / 2.0);
+        page.highlight.setRadiusY(marker.height() / 2.0);
         page.highlight.setVisible(true);
         page.pane.requestFocus();
     }
