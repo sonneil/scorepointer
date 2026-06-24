@@ -1,6 +1,7 @@
 package com.scorepointer;
 
 import javafx.embed.swing.SwingFXUtils;
+import javafx.scene.image.Image;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.ImageType;
@@ -15,13 +16,13 @@ import java.util.List;
 
 @Service
 public class PdfService {
-    public List<RenderedPdfPage> renderPdf(File file, float dpi) throws IOException {
+    public List<Image> renderPdf(File file, float dpi) throws IOException {
         try (PDDocument document = Loader.loadPDF(file)) {
             PDFRenderer renderer = new PDFRenderer(document);
-            List<RenderedPdfPage> pages = new ArrayList<>();
+            List<Image> pages = new ArrayList<>();
             for (int i = 0; i < document.getNumberOfPages(); i++) {
                 BufferedImage bufferedImage = renderer.renderImageWithDPI(i, dpi, ImageType.RGB);
-                pages.add(new RenderedPdfPage(SwingFXUtils.toFXImage(bufferedImage, null), bufferedImage));
+                pages.add(SwingFXUtils.toFXImage(bufferedImage, null));
             }
             return pages;
         }

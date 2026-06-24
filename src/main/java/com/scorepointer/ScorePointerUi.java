@@ -1,35 +1,49 @@
 package com.scorepointer;
 
 import javafx.animation.KeyFrame;
-import javafx.beans.binding.Bindings;
 import javafx.animation.Timeline;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
+import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
 import javafx.scene.media.Media;
 import javafx.scene.media.MediaPlayer;
 import javafx.scene.media.MediaView;
-import javafx.scene.paint.Color;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.web.WebEngine;
+import javafx.scene.web.WebView;
+import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.util.Duration;
 import org.springframework.stereotype.Component;
 
 import java.io.File;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class ScorePointerUi {
     private final PdfService pdfService;
     private final RecordingService recordingService;
-    private final MeasureDetector measureDetector;
 
     private Stage stage;
     private BorderPane layout;
@@ -43,9 +57,15 @@ public class ScorePointerUi {
     private Button recordButton;
     private Label statusLabel;
     private Label countdownLabel;
+    private StackPane exportProgressOverlay;
+    private ProgressBar exportProgressBar;
+    private Label exportProgressLabel;
+    private Label exportEtaLabel;
+    private long exportProgressStartedAtNanos;
     private StackPane mediaPanel;
     private MediaPlayer mediaPlayer;
     private MediaView mediaView;
+    private WebView mediaWebView;
     private Timeline countdownTimeline;
     private boolean recordingSessionActive = false;
 
@@ -58,14 +78,16 @@ public class ScorePointerUi {
 
     private File currentPdfFile;
     private File currentMediaFile;
+    private String currentMediaDisplayName;
+    private String currentRemoteMediaUrl;
+    private boolean currentMediaIsYouTube = false;
     private final List<PdfPageView> pageViews = new ArrayList<>();
     private final List<MeasureMarker> markers = new ArrayList<>();
     private int selectedMeasureIndex = -1;
 
-    public ScorePointerUi(PdfService pdfService, RecordingService recordingService, MeasureDetector measureDetector) {
+    public ScorePointerUi(PdfService pdfService, RecordingService recordingService) {
         this.pdfService = pdfService;
         this.recordingService = recordingService;
-        this.measureDetector = measureDetector;
     }
 
     public void start(Stage primaryStage) {
@@ -91,7 +113,7 @@ public class ScorePointerUi {
         recordButton = new Button("Record");
         recordButton.getStyleClass().add("record-button");
         recordButton.setOnAction(event -> onRecordOrStop());
-        statusLabel = new Label("Load a PDF score and a multimedia file to start.");
+        statusLabel = new Label("Load a PDF score and a multimedia file or URL to start.");
         statusLabel.getStyleClass().add("status-label");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -109,8 +131,8 @@ public class ScorePointerUi {
 
         loadPdfButton = new Button("Load PDF score");
         loadPdfButton.setOnAction(event -> loadPdf());
-        loadMediaButton = new Button("Load multimedia");
-        loadMediaButton.setOnAction(event -> loadMedia());
+        loadMediaButton = new Button("Load multimedia / URL");
+        loadMediaButton.setOnAction(event -> chooseMediaSource());
         bottomBar = new HBox(10, loadPdfButton, loadMediaButton);
         bottomBar.getStyleClass().add("bottom-bar");
         bottomBar.setAlignment(Pos.CENTER);
@@ -134,7 +156,7 @@ public class ScorePointerUi {
         status("Rendering PDF...");
         new Thread(() -> {
             try {
-                List<RenderedPdfPage> pages = pdfService.renderPdf(file, 145f);
+                List<Image> pages = pdfService.renderPdf(file, 145f);
                 Platform.runLater(() -> showPdf(file, pages));
             } catch (Exception ex) {
                 Platform.runLater(() -> showError("Could not load PDF", ex));
@@ -142,7 +164,7 @@ public class ScorePointerUi {
         }, "pdf-renderer").start();
     }
 
-    private void showPdf(File file, List<RenderedPdfPage> pages) {
+    private void showPdf(File file, List<Image> pages) {
         currentPdfFile = file;
         pagesBox.getChildren().clear();
         pageViews.clear();
@@ -150,8 +172,8 @@ public class ScorePointerUi {
         selectedMeasureIndex = -1;
 
         for (int i = 0; i < pages.size(); i++) {
-            RenderedPdfPage renderedPage = pages.get(i);
-            ImageView imageView = new ImageView(renderedPage.image());
+            Image pageImage = pages.get(i);
+            ImageView imageView = new ImageView(pageImage);
             imageView.setPreserveRatio(true);
             imageView.setFitWidth(980);
 
@@ -172,15 +194,36 @@ public class ScorePointerUi {
             });
             imageView.fitWidthProperty().bind(Bindings.min(pdfScroll.widthProperty().subtract(70), 1100));
             pagePane.prefWidthProperty().bind(imageView.fitWidthProperty());
-            pagePane.prefHeightProperty().bind(imageView.fitWidthProperty().multiply(renderedPage.image().getHeight() / renderedPage.image().getWidth()));
-            pageViews.add(new PdfPageView(i, pagePane, imageView, highlight, renderedPage.bufferedImage()));
+            pagePane.prefHeightProperty().bind(imageView.fitWidthProperty().multiply(pageImage.getHeight() / pageImage.getWidth()));
+            pageViews.add(new PdfPageView(i, pagePane, imageView, highlight));
             pagesBox.getChildren().add(pagePane);
         }
-        status("PDF loaded: " + file.getName() + ". Click a measure; ScorePointer will detect the nearest barlines.");
+        status("PDF loaded: " + file.getName() + ". Click a measure to highlight it.");
         updateControls();
     }
 
-    private void loadMedia() {
+    private void chooseMediaSource() {
+        ButtonType localFile = new ButtonType("Local file");
+        ButtonType url = new ButtonType("Internet URL / YouTube");
+        ButtonType cancel = new ButtonType("Cancel", ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert dialog = new Alert(Alert.AlertType.CONFIRMATION);
+        dialog.setTitle("Load multimedia");
+        dialog.setHeaderText("Choose multimedia source");
+        dialog.setContentText("Load a local audio/video file or stream from an Internet URL.");
+        dialog.getButtonTypes().setAll(localFile, url, cancel);
+        dialog.initOwner(stage);
+        Optional<ButtonType> result = dialog.showAndWait();
+        if (result.isEmpty() || result.get() == cancel) {
+            return;
+        }
+        if (result.get() == localFile) {
+            loadLocalMedia();
+        } else {
+            loadRemoteMediaUrl();
+        }
+    }
+
+    private void loadLocalMedia() {
         FileChooser chooser = new FileChooser();
         chooser.setTitle("Load audio or video");
         chooser.getExtensionFilters().addAll(
@@ -192,18 +235,15 @@ public class ScorePointerUi {
             return;
         }
         try {
-            if (mediaPlayer != null) {
-                mediaPlayer.stop();
-                mediaPlayer.dispose();
-            }
+            disposeCurrentMedia();
             currentMediaFile = file;
+            currentRemoteMediaUrl = null;
+            currentMediaDisplayName = file.getName();
+            currentMediaIsYouTube = false;
             Media media = new Media(file.toURI().toString());
             mediaPlayer = new MediaPlayer(media);
-            mediaPlayer.setOnPlaying(() -> {
-                ensureFirstMeasureExists();
-                highlightMeasure(0);
-            });
-            createMediaPanel(file);
+            mediaPlayer.setOnPlaying(this::selectFirstMeasureOnPlaybackStart);
+            createJavaFxMediaPanel(file.getName());
             status("Multimedia loaded: " + file.getName());
             updateControls();
         } catch (Exception ex) {
@@ -211,19 +251,70 @@ public class ScorePointerUi {
         }
     }
 
-    private void createMediaPanel(File file) {
-        if (mediaPanel != null) {
-            screen.getChildren().remove(mediaPanel);
+    private void loadRemoteMediaUrl() {
+        TextInputDialog input = new TextInputDialog("https://www.youtube.com/watch?v=");
+        input.setTitle("Load multimedia from URL");
+        input.setHeaderText("Paste a YouTube URL or a direct audio/video URL");
+        input.setContentText("URL:");
+        input.initOwner(stage);
+        Optional<String> result = input.showAndWait();
+        if (result.isEmpty() || result.get().trim().isEmpty()) {
+            return;
         }
+        String url = result.get().trim();
+        try {
+            disposeCurrentMedia();
+            currentMediaFile = null;
+            currentRemoteMediaUrl = url;
+            currentMediaDisplayName = url;
+            Optional<String> youtubeId = extractYouTubeVideoId(url);
+            if (youtubeId.isPresent()) {
+                currentMediaIsYouTube = false;
 
-        VBox container = new VBox(8);
-        container.setAlignment(Pos.CENTER);
-        container.getStyleClass().add("media-panel");
-        container.setMaxWidth(460);
-        container.setMaxHeight(310);
+                Optional<File> playableYouTubeFile = downloadYouTubePlayableFile(url);
+                if (playableYouTubeFile.isPresent()) {
+                    currentMediaFile = playableYouTubeFile.get();
+                    Media media = new Media(currentMediaFile.toURI().toString());
+                    mediaPlayer = new MediaPlayer(media);
+                    mediaPlayer.setOnPlaying(this::selectFirstMeasureOnPlaybackStart);
+                    mediaPlayer.setOnError(() -> showError("Could not play downloaded YouTube media", mediaPlayer.getError()));
+                    createJavaFxMediaPanel(url);
+                    status("YouTube media prepared with yt-dlp. Audio should play and will be included in exported recordings.");
+                } else {
+                    Optional<String> resolvedStreamUrl = resolveYouTubeStreamUrl(url);
+                    if (resolvedStreamUrl.isPresent()) {
+                        Media media = new Media(resolvedStreamUrl.get());
+                        mediaPlayer = new MediaPlayer(media);
+                        mediaPlayer.setOnPlaying(this::selectFirstMeasureOnPlaybackStart);
+                        mediaPlayer.setOnError(() -> showError("Could not play resolved YouTube stream", mediaPlayer.getError()));
+                        createJavaFxMediaPanel(url);
+                        status("YouTube stream resolved with yt-dlp. If audio is missing, the progressive download fallback failed.");
+                    } else {
+                        currentMediaIsYouTube = true;
+                        createYouTubeMediaPanel(url, youtubeId.get());
+                        status("YouTube iframe fallback loaded. JavaFX WebView may show black or mute audio on some systems.");
+                    }
+                }
+            } else {
+                currentMediaIsYouTube = false;
+                Media media = new Media(url);
+                mediaPlayer = new MediaPlayer(media);
+                mediaPlayer.setOnPlaying(this::selectFirstMeasureOnPlaybackStart);
+                mediaPlayer.setOnError(() -> showError("Could not play URL", mediaPlayer.getError()));
+                createJavaFxMediaPanel(url);
+                status("Remote media URL loaded. Recording will capture video preview; audio muxing is only available for local files.");
+            }
+            updateControls();
+        } catch (Exception ex) {
+            showError("Could not load URL", ex);
+        }
+    }
 
-        Label title = new Label(file.getName());
-        title.getStyleClass().add("media-title");
+    private void createJavaFxMediaPanel(String titleText) {
+        removeMediaPanel();
+
+        VBox container = baseMediaContainer();
+        Label title = mediaTitle(titleText);
 
         mediaView = new MediaView(mediaPlayer);
         mediaView.setPreserveRatio(true);
@@ -247,40 +338,102 @@ public class ScorePointerUi {
         controls.setAlignment(Pos.CENTER);
 
         container.getChildren().addAll(title, preview, controls);
+        attachMediaPanel(container);
+    }
+
+    private void createYouTubeMediaPanel(String originalUrl, String videoId) {
+        removeMediaPanel();
+
+        VBox container = baseMediaContainer();
+        Label title = mediaTitle(originalUrl);
+
+        mediaWebView = new WebView();
+        mediaWebView.setContextMenuEnabled(false);
+        mediaWebView.setPrefSize(420, 235);
+        mediaWebView.setMinSize(420, 210);
+        mediaWebView.setMaxSize(420, 235);
+        WebEngine engine = mediaWebView.getEngine();
+        engine.setJavaScriptEnabled(true);
+        engine.loadContent(youtubeEmbedHtml(videoId));
+
+        StackPane preview = new StackPane(mediaWebView);
+        preview.setMinSize(420, 210);
+        preview.setPrefSize(420, 235);
+        preview.setStyle("-fx-background-color: rgba(0,0,0,0.75); -fx-background-radius: 8;");
+
+        Button play = new Button("Play");
+        play.setOnAction(event -> {
+            selectFirstMeasureOnPlaybackStart();
+            executeYouTubeCommand("playVideo");
+        });
+        Button pause = new Button("Pause");
+        pause.setOnAction(event -> executeYouTubeCommand("pauseVideo"));
+        Button stop = new Button("Stop");
+        stop.setOnAction(event -> executeYouTubeCommand("stopVideo"));
+        HBox controls = new HBox(8, play, pause, stop);
+        controls.setAlignment(Pos.CENTER);
+
+        container.getChildren().addAll(title, preview, controls);
+        attachMediaPanel(container);
+    }
+
+    private VBox baseMediaContainer() {
+        VBox container = new VBox(8);
+        container.setAlignment(Pos.CENTER);
+        container.getStyleClass().add("media-panel");
+        container.setMaxWidth(460);
+        container.setMaxHeight(340);
+        return container;
+    }
+
+    private Label mediaTitle(String titleText) {
+        Label title = new Label(titleText);
+        title.getStyleClass().add("media-title");
+        title.setMaxWidth(420);
+        title.setEllipsisString("...");
+        return title;
+    }
+
+    private void attachMediaPanel(VBox container) {
         mediaPanel = new StackPane(container);
         mediaPanel.setPickOnBounds(false);
-        mediaPanel.setPrefSize(480, 330);
-        mediaPanel.setMaxSize(480, 330);
+        mediaPanel.setPrefSize(480, 360);
+        mediaPanel.setMaxSize(480, 360);
         screen.getChildren().add(mediaPanel);
         StackPane.setAlignment(mediaPanel, Pos.BOTTOM_CENTER);
         StackPane.setMargin(mediaPanel, new Insets(0, 0, 82, 0));
     }
 
-    private void selectMeasureFromClick(int pageIndex, double x, double y, double pageWidth, double pageHeight) {
-        PdfPageView pageView = pageViews.get(pageIndex);
-        MeasureBounds bounds = measureDetector
-                .detect(pageView.sourceImage, x, y, pageWidth, pageHeight)
-                .orElseGet(() -> fallbackMeasureBounds(x, y, pageWidth, pageHeight));
+    private void removeMediaPanel() {
+        if (mediaPanel != null) {
+            screen.getChildren().remove(mediaPanel);
+            mediaPanel = null;
+        }
+    }
 
-        MeasureMarker marker = new MeasureMarker(
-                pageIndex,
-                clamp(bounds.x(), 0, Math.max(0, pageWidth - bounds.width())),
-                clamp(bounds.y(), 0, Math.max(0, pageHeight - bounds.height())),
-                clamp(bounds.width(), 8, pageWidth),
-                clamp(bounds.height(), 8, pageHeight)
-        );
+    private void disposeCurrentMedia() {
+        if (mediaPlayer != null) {
+            mediaPlayer.stop();
+            mediaPlayer.dispose();
+            mediaPlayer = null;
+        }
+        mediaView = null;
+        mediaWebView = null;
+        removeMediaPanel();
+    }
+
+    private void selectMeasureFromClick(int pageIndex, double x, double y, double pageWidth, double pageHeight) {
+        MeasureMarker marker = fixedMeasureMarker(pageIndex, x, y, pageWidth, pageHeight);
         markers.add(marker);
-        markers.sort(Comparator.comparingInt(MeasureMarker::pageIndex)
-                .thenComparingDouble(MeasureMarker::y)
-                .thenComparingDouble(MeasureMarker::x));
-        highlightMeasure(markers.indexOf(marker));
+        highlightMeasure(markers.size() - 1);
         status("Measure " + (selectedMeasureIndex + 1) + " selected. Total marked measures: " + markers.size());
     }
 
-    private MeasureBounds fallbackMeasureBounds(double x, double y, double pageWidth, double pageHeight) {
+    private MeasureMarker fixedMeasureMarker(int pageIndex, double x, double y, double pageWidth, double pageHeight) {
         double measureWidth = clamp(pageWidth * MEASURE_WIDTH_RATIO, MEASURE_MIN_WIDTH, MEASURE_MAX_WIDTH);
         double measureHeight = clamp(pageHeight * MEASURE_HEIGHT_RATIO, MEASURE_MIN_HEIGHT, MEASURE_MAX_HEIGHT);
-        return new MeasureBounds(
+        return new MeasureMarker(
+                pageIndex,
                 clamp(x - measureWidth / 2, 0, Math.max(0, pageWidth - measureWidth)),
                 clamp(y - measureHeight / 2, 0, Math.max(0, pageHeight - measureHeight)),
                 measureWidth,
@@ -296,6 +449,11 @@ public class ScorePointerUi {
         double w = clamp(page.pane.getWidth() * MEASURE_WIDTH_RATIO, MEASURE_MIN_WIDTH, MEASURE_MAX_WIDTH);
         double h = clamp(page.pane.getHeight() * MEASURE_HEIGHT_RATIO, MEASURE_MIN_HEIGHT, MEASURE_MAX_HEIGHT);
         markers.add(new MeasureMarker(0, 35, 45, w, h));
+    }
+
+    private void selectFirstMeasureOnPlaybackStart() {
+        ensureFirstMeasureExists();
+        highlightMeasure(0);
     }
 
     private void highlightMeasure(int index) {
@@ -325,7 +483,7 @@ public class ScorePointerUi {
     }
 
     private void startRecordingWithCountdown() {
-        if (currentPdfFile == null || currentMediaFile == null || mediaPlayer == null) {
+        if (currentPdfFile == null || !hasLoadedMedia()) {
             return;
         }
         recordButton.setDisable(true);
@@ -349,10 +507,8 @@ public class ScorePointerUi {
 
     private void beginRecordingNow() {
         try {
-            ensureFirstMeasureExists();
-            highlightMeasure(0);
-            mediaPlayer.stop();
-            mediaPlayer.seek(Duration.ZERO);
+            selectFirstMeasureOnPlaybackStart();
+            stopLoadedMediaBeforeRecording();
 
             recordingSessionActive = true;
             recordButton.setText("Stop Recording");
@@ -363,8 +519,10 @@ public class ScorePointerUi {
             recordButton.setDisable(false);
 
             recordingService.start(screen, currentMediaFile);
-            mediaPlayer.play();
-            status("Recording... click the score to change the highlighted measure.");
+            playLoadedMedia();
+            status(currentMediaFile == null
+                    ? "Recording remote media preview. Audio export is only available for local files."
+                    : "Recording... click the score to change the highlighted measure.");
         } catch (Exception ex) {
             recordingSessionActive = false;
             recordButton.setText("Record");
@@ -378,31 +536,139 @@ public class ScorePointerUi {
     }
 
     private void stopRecording() {
-        mediaPlayer.pause();
+        pauseLoadedMedia();
         recordingSessionActive = false;
-        try {
-            File temporaryRecording = recordingService.stopToTemporaryFile();
-            FileChooser chooser = new FileChooser();
-            chooser.setTitle("Save recording as");
-            chooser.setInitialFileName("scorepointer-recording.mp4");
-            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("MP4 video", "*.mp4"));
-            File destination = chooser.showSaveDialog(stage);
-            if (destination != null) {
-                recordingService.copyRecordingTo(temporaryRecording, destination);
-                status("Recording saved: " + destination.getAbsolutePath());
-            } else {
-                status("Recording stopped. Save cancelled; temporary file was not exported.");
-            }
-        } catch (Exception ex) {
-            showError("Could not save recording", ex);
-        } finally {
-            recordButton.setText("Record");
-            recordButton.getStyleClass().remove("stop-button");
-            if (!recordButton.getStyleClass().contains("record-button")) {
-                recordButton.getStyleClass().add("record-button");
-            }
-            updateControls();
+        recordButton.setDisable(true);
+        status("Stopping recording and starting video generation...");
+
+        CompletableFuture<File> generationFuture = recordingService.stopToTemporaryFileAsync(progress ->
+                Platform.runLater(() -> updateExportProgress(progress))
+        );
+
+        DirectoryChooser chooser = new DirectoryChooser();
+        chooser.setTitle("Choose recording output directory");
+        File selectedDirectory = chooser.showDialog(stage);
+        File destination = selectedDirectory == null ? null : createDefaultRecordingDestination(selectedDirectory);
+
+        if (destination == null) {
+            generationFuture.whenComplete((temporaryRecording, throwable) -> {
+                // Generation may already be running in the background. Let it finish, then discard the temp file.
+            });
+            resetRecordButtonAfterExport();
+            status("Recording stopped. Save cancelled; temporary generation will be discarded.");
+            return;
         }
+
+        showExportProgressOverlay();
+        generationFuture
+                .thenApply(temporaryRecording -> {
+                    try {
+                        Platform.runLater(() -> updateExportProgress(RecordingProgress.indeterminate("Copying MP4 to selected location...")));
+                        recordingService.copyRecordingTo(temporaryRecording, destination);
+                        return destination;
+                    } catch (Exception ex) {
+                        throw new RuntimeException(ex);
+                    }
+                })
+                .whenComplete((savedFile, throwable) -> Platform.runLater(() -> {
+                    hideExportProgressOverlay();
+                    resetRecordButtonAfterExport();
+                    if (throwable != null) {
+                        showError("Could not save recording", unwrapCompletionException(throwable));
+                    } else {
+                        status("Recording saved: " + savedFile.getAbsolutePath());
+                    }
+                }));
+    }
+
+    private void showExportProgressOverlay() {
+        exportProgressStartedAtNanos = System.nanoTime();
+        if (exportProgressOverlay != null) {
+            screen.getChildren().remove(exportProgressOverlay);
+        }
+
+        exportProgressBar = new ProgressBar(ProgressIndicator.INDETERMINATE_PROGRESS);
+        exportProgressBar.setPrefWidth(420);
+        exportProgressLabel = new Label("Generating MP4 video...");
+        exportProgressLabel.getStyleClass().add("export-progress-title");
+        exportEtaLabel = new Label("Estimating time left...");
+        exportEtaLabel.getStyleClass().add("export-progress-eta");
+
+        VBox card = new VBox(12, exportProgressLabel, exportProgressBar, exportEtaLabel);
+        card.getStyleClass().add("export-progress-card");
+        card.setAlignment(Pos.CENTER);
+        card.setMaxWidth(520);
+
+        exportProgressOverlay = new StackPane(card);
+        exportProgressOverlay.getStyleClass().add("export-progress-overlay");
+        screen.getChildren().add(exportProgressOverlay);
+        StackPane.setAlignment(exportProgressOverlay, Pos.CENTER);
+        updateExportProgress(RecordingProgress.indeterminate("Finalizing captured frames..."));
+    }
+
+    private void updateExportProgress(RecordingProgress progress) {
+        if (exportProgressBar == null || exportProgressLabel == null || exportEtaLabel == null) {
+            return;
+        }
+        exportProgressLabel.setText(progress.phase());
+        if (progress.isIndeterminate()) {
+            exportProgressBar.setProgress(ProgressIndicator.INDETERMINATE_PROGRESS);
+            exportEtaLabel.setText("Estimating time left...");
+            return;
+        }
+
+        double value = Math.max(0.0, Math.min(1.0, progress.progress()));
+        exportProgressBar.setProgress(value);
+        if (value <= 0.01 || value >= 1.0) {
+            exportEtaLabel.setText(value >= 1.0 ? "Almost done..." : "Estimating time left...");
+            return;
+        }
+
+        long elapsedSeconds = Math.max(1, (System.nanoTime() - exportProgressStartedAtNanos) / 1_000_000_000L);
+        long estimatedTotalSeconds = Math.max(elapsedSeconds, Math.round(elapsedSeconds / value));
+        long remainingSeconds = Math.max(0, estimatedTotalSeconds - elapsedSeconds);
+        exportEtaLabel.setText(String.format("%.0f%% complete · about %s left", value * 100.0, formatDuration(remainingSeconds)));
+    }
+
+    private void hideExportProgressOverlay() {
+        if (exportProgressOverlay != null) {
+            screen.getChildren().remove(exportProgressOverlay);
+            exportProgressOverlay = null;
+        }
+        exportProgressBar = null;
+        exportProgressLabel = null;
+        exportEtaLabel = null;
+    }
+
+    private void resetRecordButtonAfterExport() {
+        recordButton.setText("Record");
+        recordButton.getStyleClass().remove("stop-button");
+        if (!recordButton.getStyleClass().contains("record-button")) {
+            recordButton.getStyleClass().add("record-button");
+        }
+        updateControls();
+    }
+
+    private static File createDefaultRecordingDestination(File selectedDirectory) {
+        String timestamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now());
+        return new File(selectedDirectory, "scorepointer-recording-" + timestamp + ".mp4");
+    }
+
+    private static String formatDuration(long seconds) {
+        if (seconds < 60) {
+            return seconds + "s";
+        }
+        long minutes = seconds / 60;
+        long remainingSeconds = seconds % 60;
+        return minutes + "m " + remainingSeconds + "s";
+    }
+
+    private static Throwable unwrapCompletionException(Throwable throwable) {
+        Throwable current = throwable;
+        while (current.getCause() != null && (current instanceof RuntimeException || current instanceof java.util.concurrent.CompletionException)) {
+            current = current.getCause();
+        }
+        return current;
     }
 
     private void updateControls() {
@@ -410,7 +676,7 @@ public class ScorePointerUi {
             recordButton.setDisable(false);
             return;
         }
-        boolean readyToRecord = currentPdfFile != null && currentMediaFile != null && !recordingService.isRecording();
+        boolean readyToRecord = currentPdfFile != null && hasLoadedMedia() && !recordingService.isRecording();
         recordButton.setDisable(!readyToRecord);
         if (currentPdfFile == null) {
             loadPdfButton.setText("Load PDF score");
@@ -419,19 +685,226 @@ public class ScorePointerUi {
         }
     }
 
+    private boolean hasLoadedMedia() {
+        return currentMediaFile != null || mediaPlayer != null || mediaWebView != null;
+    }
+
+    private void stopLoadedMediaBeforeRecording() {
+        if (mediaPlayer != null) {
+            mediaPlayer.stop();
+            mediaPlayer.seek(Duration.ZERO);
+        } else if (currentMediaIsYouTube) {
+            executeYouTubeCommand("stopVideo");
+        }
+    }
+
+    private void playLoadedMedia() {
+        if (mediaPlayer != null) {
+            mediaPlayer.play();
+        } else if (currentMediaIsYouTube) {
+            executeYouTubeCommand("playVideo");
+        }
+    }
+
+    private void pauseLoadedMedia() {
+        if (mediaPlayer != null) {
+            mediaPlayer.pause();
+        } else if (currentMediaIsYouTube) {
+            executeYouTubeCommand("pauseVideo");
+        }
+    }
+
+    private void executeYouTubeCommand(String command) {
+        if (mediaWebView == null) {
+            return;
+        }
+        try {
+            mediaWebView.getEngine().executeScript("if (window.player && player." + command + ") { player." + command + "(); }");
+        } catch (Exception ignored) {
+            // The iframe API may still be loading. The visible YouTube player remains usable manually.
+        }
+    }
+
+
+    private static Optional<File> downloadYouTubePlayableFile(String youtubeUrl) {
+        // JavaFX MediaPlayer is much more reliable with a local progressive MP4 than
+        // with YouTube's signed streaming URLs. We therefore cache a temporary MP4
+        // using yt-dlp, then play that local file. This also gives the recorder a real
+        // media file from which it can mux audio into the exported MP4.
+        try {
+            Path directory = Files.createTempDirectory("scorepointer-youtube-");
+            Path outputTemplate = directory.resolve("youtube.%(ext)s");
+            List<String> command = List.of(
+                    resolveYtDlpExecutable(),
+                    "--no-playlist",
+                    "--force-overwrites",
+                    "-f",
+                    "18/best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]",
+                    "--merge-output-format",
+                    "mp4",
+                    "-o",
+                    outputTemplate.toString(),
+                    youtubeUrl
+            );
+
+            Process process = new ProcessBuilder(command)
+                    .redirectErrorStream(true)
+                    .start();
+
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                while (reader.readLine() != null) {
+                    // Drain output so yt-dlp cannot block on a full process pipe.
+                }
+            }
+
+            boolean finished = process.waitFor(180, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                return Optional.empty();
+            }
+            if (process.exitValue() != 0) {
+                return Optional.empty();
+            }
+
+            try (var files = Files.list(directory)) {
+                Optional<File> mediaFile = files
+                        .filter(Files::isRegularFile)
+                        .filter(path -> {
+                            String name = path.getFileName().toString().toLowerCase();
+                            return name.endsWith(".mp4") || name.endsWith(".m4v") || name.endsWith(".mov");
+                        })
+                        .map(Path::toFile)
+                        .findFirst();
+                mediaFile.ifPresent(file -> file.deleteOnExit());
+                directory.toFile().deleteOnExit();
+                return mediaFile;
+            }
+        } catch (Exception ignored) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<String> resolveYouTubeStreamUrl(String youtubeUrl) {
+        // JavaFX WebView is not a reliable YouTube player on Windows because modern
+        // YouTube pages/iframes depend on browser features/codecs that WebView may not
+        // expose. If yt-dlp is available, we resolve the YouTube page into a direct
+        // progressive audio+video stream URL and play that URL with JavaFX MediaPlayer.
+        List<String> command = List.of(
+                resolveYtDlpExecutable(),
+                "-g",
+                "-f",
+                "best[ext=mp4][vcodec!=none][acodec!=none]/best[vcodec!=none][acodec!=none]/18",
+                youtubeUrl
+        );
+        try {
+            Process process = new ProcessBuilder(command)
+                    .redirectErrorStream(true)
+                    .start();
+
+            String firstHttpLine = null;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String trimmed = line.trim();
+                    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                        firstHttpLine = trimmed;
+                        break;
+                    }
+                }
+            }
+
+            boolean finished = process.waitFor(20, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                return Optional.empty();
+            }
+            return firstHttpLine == null ? Optional.empty() : Optional.of(firstHttpLine);
+        } catch (Exception ignored) {
+            return Optional.empty();
+        }
+    }
+
+
+    private static String resolveYtDlpExecutable() {
+        String bundledResource = System.getProperty("os.name", "").toLowerCase().contains("win")
+                ? "/native/yt-dlp.exe"
+                : "/native/yt-dlp";
+
+        try (InputStream inputStream = ScorePointerUi.class.getResourceAsStream(bundledResource)) {
+            if (inputStream != null) {
+                String executableName = bundledResource.endsWith(".exe") ? "yt-dlp.exe" : "yt-dlp";
+                Path executable = Path.of(System.getProperty("java.io.tmpdir"), "scorepointer", "native", executableName);
+                Files.createDirectories(executable.getParent());
+                Files.copy(inputStream, executable, StandardCopyOption.REPLACE_EXISTING);
+                executable.toFile().setExecutable(true, true);
+                return executable.toAbsolutePath().toString();
+            }
+        } catch (Exception ignored) {
+            // If extraction fails, fall back to an executable available on PATH.
+        }
+
+        return System.getProperty("os.name", "").toLowerCase().contains("win") ? "yt-dlp.exe" : "yt-dlp";
+    }
+
+    private static Optional<String> extractYouTubeVideoId(String url) {
+        List<Pattern> patterns = List.of(
+                Pattern.compile("(?:youtube\\.com/watch\\?v=|youtube\\.com/embed/|youtu\\.be/)([A-Za-z0-9_-]{11})"),
+                Pattern.compile("youtube\\.com/shorts/([A-Za-z0-9_-]{11})")
+        );
+        for (Pattern pattern : patterns) {
+            Matcher matcher = pattern.matcher(url);
+            if (matcher.find()) {
+                return Optional.of(matcher.group(1));
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static String youtubeEmbedHtml(String videoId) {
+        return """
+                <!doctype html>
+                <html>
+                <head>
+                  <meta charset='utf-8'>
+                  <style>
+                    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#000; }
+                    #player { width:100%; height:100%; }
+                  </style>
+                </head>
+                <body>
+                  <div id='player'></div>
+                  <script src='https://www.youtube.com/iframe_api'></script>
+                  <script>
+                    var player;
+                    function onYouTubeIframeAPIReady() {
+                      player = new YT.Player('player', {
+                        width: '100%',
+                        height: '100%',
+                        videoId: '"\"" + videoId + "\""',
+                        playerVars: { 'playsinline': 1, 'controls': 1, 'rel': 0, 'modestbranding': 1, 'enablejsapi': 1, 'origin': 'https://www.youtube.com' }
+                      });
+                    }
+                  </script>
+                </body>
+                </html>
+                """;
+    }
+
     private void status(String message) {
         statusLabel.setText(message);
     }
 
     private void showError(String title, Throwable throwable) {
-        throwable.printStackTrace();
+        if (throwable != null) {
+            throwable.printStackTrace();
+        }
         Alert alert = new Alert(Alert.AlertType.ERROR);
         alert.setTitle("ScorePointer");
         alert.setHeaderText(title);
-        alert.setContentText(throwable.getMessage());
+        alert.setContentText(throwable == null ? title : throwable.getMessage());
         alert.initOwner(stage);
         alert.showAndWait();
-        status(title + ": " + throwable.getMessage());
+        status(title + (throwable == null ? "" : ": " + throwable.getMessage()));
         updateControls();
     }
 

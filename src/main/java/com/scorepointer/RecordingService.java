@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
@@ -37,6 +38,12 @@ public class RecordingService {
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "scorepointer-recorder");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private final ExecutorService postProcessingExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "scorepointer-video-exporter");
         thread.setDaemon(true);
         return thread;
     });
@@ -53,7 +60,6 @@ public class RecordingService {
 
     public synchronized void start(Node captureNode, File mediaFile) throws IOException {
         Objects.requireNonNull(captureNode, "captureNode is required");
-        Objects.requireNonNull(mediaFile, "mediaFile is required");
         if (recording.get()) {
             return;
         }
@@ -69,18 +75,36 @@ public class RecordingService {
         worker = executor.submit(() -> recordVideoOnlyLoop(captureNode, temporaryVideoOnlyOutput, width, height));
     }
 
-    public synchronized File stopToTemporaryFile() throws Exception {
+    public CompletableFuture<File> stopToTemporaryFileAsync(Consumer<RecordingProgress> progressConsumer) {
         recording.set(false);
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return stopToTemporaryFile(progressConsumer);
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
+            }
+        }, postProcessingExecutor);
+    }
+
+    public synchronized File stopToTemporaryFile() throws Exception {
+        return stopToTemporaryFile(null);
+    }
+
+    private synchronized File stopToTemporaryFile(Consumer<RecordingProgress> progressConsumer) throws Exception {
+        recording.set(false);
+        report(progressConsumer, RecordingProgress.indeterminate("Finalizing captured frames..."));
         if (worker != null) {
             worker.get();
         }
         if (temporaryVideoOnlyOutput == null || !temporaryVideoOnlyOutput.exists() || temporaryVideoOnlyOutput.length() == 0) {
             throw new IllegalStateException("No recording file was produced.");
         }
-        muxVideoWithMediaAudio(temporaryVideoOnlyOutput, sourceMediaFile, temporaryOutput);
+        report(progressConsumer, RecordingProgress.of("Generating MP4 video...", 0.0));
+        muxVideoWithMediaAudio(temporaryVideoOnlyOutput, sourceMediaFile, temporaryOutput, progressConsumer);
         if (temporaryOutput == null || !temporaryOutput.exists() || temporaryOutput.length() == 0) {
             throw new IllegalStateException("No final recording file was produced.");
         }
+        report(progressConsumer, RecordingProgress.of("Video generation complete.", 1.0));
         return temporaryOutput;
     }
 
@@ -92,9 +116,9 @@ public class RecordingService {
     /**
      * Records only the JavaFX scene during the live session.
      *
-     * This avoids the common FFmpeg interleaving error that happens when live-generated video frames
-     * are mixed with decoded media audio frames while both timestamps are still moving. The audio is
-     * muxed deterministically after Stop Recording is pressed.
+     * Local media files are muxed as audio after Stop Recording is pressed. Remote URLs
+     * such as YouTube are recorded as screen video only because JavaFX/WebView does not
+     * expose decoded remote audio as an FFmpeg-readable file.
      */
     private void recordVideoOnlyLoop(Node captureNode, File output, int width, int height) {
         Java2DFrameConverter converter = new Java2DFrameConverter();
@@ -133,9 +157,11 @@ public class RecordingService {
         }
     }
 
-    private void muxVideoWithMediaAudio(File videoOnlyFile, File mediaFile, File outputFile) throws Exception {
+    private void muxVideoWithMediaAudio(File videoOnlyFile, File mediaFile, File outputFile, Consumer<RecordingProgress> progressConsumer) throws Exception {
         if (mediaFile == null || !mediaFile.exists()) {
+            report(progressConsumer, RecordingProgress.indeterminate("Saving video without external audio..."));
             Files.copy(videoOnlyFile.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            report(progressConsumer, RecordingProgress.of("Video generation complete.", 1.0));
             return;
         }
 
@@ -173,6 +199,7 @@ public class RecordingService {
                 long audioStartTimestamp = normalizedStartTimestamp(nextAudioFrame);
                 long lastTimestamp = -1;
 
+                long lastProgressReportNanos = 0L;
                 while (nextVideoFrame != null || nextAudioFrame != null) {
                     long videoTimestamp = nextVideoFrame == null
                             ? Long.MAX_VALUE
@@ -197,6 +224,13 @@ public class RecordingService {
                         }
                         nextAudioFrame = audioGrabber.grabSamples();
                     }
+
+                    long now = System.nanoTime();
+                    if (videoDurationMicros > 0 && now - lastProgressReportNanos > 150_000_000L) {
+                        double progress = Math.min(0.99, Math.max(0.0, lastTimestamp / (double) videoDurationMicros));
+                        report(progressConsumer, RecordingProgress.of("Generating MP4 video...", progress));
+                        lastProgressReportNanos = now;
+                    }
                 }
                 recorder.stop();
             } finally {
@@ -206,7 +240,15 @@ public class RecordingService {
         } catch (Exception ex) {
             // The UI video is still useful even if a specific media file has unusual/corrupt audio.
             // Fall back to exporting the screen recording instead of losing the whole recording.
+            report(progressConsumer, RecordingProgress.indeterminate("Audio muxing failed; saving video-only fallback..."));
             Files.copy(videoOnlyFile.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            report(progressConsumer, RecordingProgress.of("Video generation complete.", 1.0));
+        }
+    }
+
+    private void report(Consumer<RecordingProgress> progressConsumer, RecordingProgress progress) {
+        if (progressConsumer != null) {
+            progressConsumer.accept(progress);
         }
     }
 

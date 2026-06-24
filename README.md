@@ -12,7 +12,7 @@ ScorePointer is a monolithic Spring Boot desktop application that uses JavaFX to
 - Use a compact click-based highlight box sized for one measure area.
 - Enable `Record` only after both PDF and multimedia are loaded.
 - Start recording after a `3, 2, 1` countdown, automatically restart/play the multimedia, and highlight the first measure.
-- Stop recording and export the result as an MP4 file.
+- Stop recording, choose an output directory immediately, and export the result as an MP4 file with a progress bar and estimated time left.
 
 ## Important implementation note about measures
 
@@ -85,6 +85,8 @@ The recorder captures the ScorePointer window content, including:
 
 Audio is taken from the loaded multimedia file and encoded into the MP4 recording. For best sync, the app restarts the multimedia from `00:00` right after the countdown and starts recording at the same moment.
 
+When you press **Stop Recording**, ScorePointer immediately stops the capture session and starts final MP4 generation on a background thread. While that background process is already running, the app asks you to choose the output directory. After you choose the directory, a modal progress overlay appears with real-time generation progress and an estimated time remaining. The generated file name is timestamped, for example `scorepointer-recording-20260623-181500.mp4`.
+
 ## Project structure
 
 ```text
@@ -94,6 +96,7 @@ src/main/java/com/scorepointer
   ScorePointerUi.java               Desktop UI and interaction logic
   PdfService.java                   PDF rendering with PDFBox
   RecordingService.java             MP4 recording/export with JavaCV/FFmpeg
+  RecordingProgress.java            Background export progress model
   MeasureMarker.java                Measure marker model
   PdfPageView.java                  Internal PDF page view holder
 src/main/resources
@@ -111,15 +114,49 @@ For a commercial-grade version, the next steps would be:
 - Replace click-to-mark with optical measure recognition if needed.
 - Package native installers with `jpackage`.
 
-## MeasureDetector version
+## Measure selection
 
-This build adds `MeasureDetector`, a dynamic click-based detector for measure bounds.
+This build uses the previous fixed-size click highlight behavior.
 
-When you click on the score, ScorePointer now tries to:
+When you click on the score, ScorePointer creates one fixed-size highlight rectangle around the click position. It does not use `MeasureDetector`, barline detection, or dynamic measure bounds.
 
-1. find the closest staff around the clicked Y position,
-2. scan that staff for vertical barlines,
-3. select the nearest barline on the left and the nearest barline on the right,
-4. draw the highlight only between those two barlines.
+## Remote media / YouTube URL support
 
-If detection fails for a specific click or PDF, the app falls back to the previous fixed-size rectangle so the selection still works.
+The **Load multimedia / URL** button now lets you choose either a local file or an Internet URL.
+
+Supported modes:
+
+- Local audio/video file: played with JavaFX `MediaPlayer` and muxed into the exported recording as before.
+- Direct Internet media URL: played with JavaFX `MediaPlayer` when the URL points directly to a supported audio/video stream/file.
+- YouTube URL: prepared with bundled `yt-dlp` as a temporary progressive MP4, then played with JavaFX `MediaPlayer`.
+
+YouTube audio note: this version no longer relies on the JavaFX `WebView` iframe as the main YouTube player, because that can show black video or muted playback on some systems. ScorePointer now downloads a temporary playable MP4 with audio using `yt-dlp` and plays that local temporary file. This also lets the recorder mux YouTube audio into the exported recording.
+
+Fallback note: if `yt-dlp` cannot prepare the temporary MP4, ScorePointer still attempts the previous direct stream / WebView fallback, but audio may be unavailable in that fallback mode.
+
+## Bundled yt-dlp
+
+The Maven build now bundles `yt-dlp` automatically using `exec-maven-plugin`.
+
+When you run:
+
+```bash
+mvn clean package -DskipTests
+```
+
+Maven executes `com.scorepointer.YtDlpBundler` during `process-classes`, downloads the OS-specific yt-dlp executable from the official GitHub release assets, and places it under:
+
+```text
+target/classes/native/yt-dlp.exe   # Windows
+target/classes/native/yt-dlp       # macOS/Linux
+```
+
+Because that directory is inside `target/classes`, Spring Boot includes it in the final jar. At runtime, ScorePointer extracts the bundled executable to the system temp folder and uses it to prepare temporary playable YouTube MP4 files with audio.
+
+If you intentionally want to skip this download during build, use:
+
+```bash
+mvn clean package -DskipTests -Dscorepointer.ytdlp.skip=true
+```
+
+When skipped, ScorePointer falls back to an existing `yt-dlp` executable available on the system PATH.
