@@ -52,6 +52,7 @@ public class ScorePointerUi {
     private StackPane screen;
     private ScrollPane pdfScroll;
     private VBox pagesBox;
+    private StackPane recordingCaptureLayer;
     private BorderPane pdfViewer;
     private HBox pageNavigationBar;
     private Slider pageSlider;
@@ -75,8 +76,8 @@ public class ScorePointerUi {
     private Timeline countdownTimeline;
     private boolean recordingSessionActive = false;
 
-    private static final double MEASURE_WIDTH_RATIO = 0.115;
-    private static final double MEASURE_HEIGHT_RATIO = 0.040;
+    private static final double MEASURE_WIDTH_RATIO = 0.130;
+    private static final double MEASURE_HEIGHT_RATIO = 0.050;
     private static final double MEASURE_MIN_WIDTH = 70;
     private static final double MEASURE_MAX_WIDTH = 170;
     private static final double MEASURE_MIN_HEIGHT = 26;
@@ -160,8 +161,11 @@ public class ScorePointerUi {
         pageNavigationBar.setVisible(false);
         pageNavigationBar.setManaged(false);
 
+        recordingCaptureLayer = new StackPane(pdfScroll);
+        recordingCaptureLayer.getStyleClass().add("recording-capture-layer");
+
         pdfViewer = new BorderPane();
-        pdfViewer.setCenter(pdfScroll);
+        pdfViewer.setCenter(recordingCaptureLayer);
         pdfViewer.setBottom(pageNavigationBar);
         layout.setCenter(pdfViewer);
 
@@ -221,10 +225,15 @@ public class ScorePointerUi {
 
             Pane pagePane = new Pane(imageView, highlight);
             pagePane.getStyleClass().add("page-pane");
+            pagePane.setFocusTraversable(false);
             int pageIndex = i;
             pagePane.setOnMouseClicked(event -> {
                 double x = Math.max(0, Math.min(event.getX(), pagePane.getWidth() - 10));
                 double y = Math.max(0, Math.min(event.getY(), pagePane.getHeight() - 10));
+                // During active recording, JavaFX can produce a transient repaint frame
+                // exactly when the highlight moves. Hold the previous stable recording
+                // frame briefly so that the exported video does not flicker on clicks.
+                recordingService.holdLastFrameForMillis(90);
                 selectMeasureFromClick(pageIndex, x, y, pagePane.getWidth(), pagePane.getHeight());
                 event.consume();
             });
@@ -275,7 +284,6 @@ public class ScorePointerUi {
         syncSliderToCurrentPage();
         updatePageIndicator();
         refreshCurrentPageHighlight();
-        currentPage.pane.requestFocus();
     }
 
     private void syncSliderToCurrentPage() {
@@ -527,14 +535,16 @@ public class ScorePointerUi {
         mediaPanel.setPickOnBounds(false);
         mediaPanel.setPrefSize(480, 360);
         mediaPanel.setMaxSize(480, 360);
-        screen.getChildren().add(mediaPanel);
+        recordingCaptureLayer.getChildren().add(mediaPanel);
         StackPane.setAlignment(mediaPanel, Pos.CENTER_RIGHT);
-        StackPane.setMargin(mediaPanel, new Insets(0, 50, 82, 0));
+        StackPane.setMargin(mediaPanel, new Insets(0, 50, 26, 0));
     }
 
     private void removeMediaPanel() {
         if (mediaPanel != null) {
-            screen.getChildren().remove(mediaPanel);
+            if (recordingCaptureLayer != null) {
+                recordingCaptureLayer.getChildren().remove(mediaPanel);
+            }
             mediaPanel = null;
         }
     }
@@ -598,23 +608,33 @@ public class ScorePointerUi {
     }
 
     private void refreshCurrentPageHighlight() {
-        for (PdfPageView view : pageViews) {
-            view.highlight.setVisible(false);
-        }
         if (selectedMeasureIndex < 0 || selectedMeasureIndex >= markers.size() || pageViews.isEmpty()) {
+            for (PdfPageView view : pageViews) {
+                view.highlight.setVisible(false);
+            }
             return;
         }
+
         MeasureMarker marker = markers.get(selectedMeasureIndex);
+        for (PdfPageView view : pageViews) {
+            if (view.pageIndex != marker.pageIndex() || view.pageIndex != currentPageIndex) {
+                view.highlight.setVisible(false);
+            }
+        }
+
         if (marker.pageIndex() != currentPageIndex) {
             return;
         }
+
         PdfPageView page = pageViews.get(marker.pageIndex());
+        // Avoid hiding and re-showing the current highlight on every click. The old
+        // implementation briefly made the highlight invisible before moving it, which
+        // could be captured by the recorder as a one-frame flicker.
         page.highlight.setCenterX(marker.x() + marker.width() / 2.0);
         page.highlight.setCenterY(marker.y() + marker.height() / 2.0);
         page.highlight.setRadiusX(marker.width() / 2.0);
         page.highlight.setRadiusY(marker.height() / 2.0);
         page.highlight.setVisible(true);
-        page.pane.requestFocus();
     }
 
     private void onRecordOrStop() {
@@ -661,7 +681,7 @@ public class ScorePointerUi {
             }
             recordButton.setDisable(false);
 
-            recordingService.start(screen, currentMediaFile);
+            recordingService.start(recordingCaptureLayer, currentMediaFile);
             playLoadedMedia();
             status(currentMediaFile == null
                     ? "Recording remote media preview. Audio export is only available for local files."

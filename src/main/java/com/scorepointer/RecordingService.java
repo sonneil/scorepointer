@@ -53,9 +53,22 @@ public class RecordingService {
     private File temporaryVideoOnlyOutput;
     private File temporaryOutput;
     private File sourceMediaFile;
+    private volatile long holdLastFrameUntilNanos = 0L;
 
     public boolean isRecording() {
         return recording.get();
+    }
+
+    /**
+     * Temporarily reuses the last stable captured frame instead of snapshotting the
+     * JavaFX scene. This avoids one-frame flickers while the UI is repainting a
+     * newly selected measure during an active recording.
+     */
+    public void holdLastFrameForMillis(long millis) {
+        if (millis <= 0 || !recording.get()) {
+            return;
+        }
+        holdLastFrameUntilNanos = Math.max(holdLastFrameUntilNanos, System.nanoTime() + millis * 1_000_000L);
     }
 
     public synchronized void start(Node captureNode, File mediaFile) throws IOException {
@@ -68,6 +81,7 @@ public class RecordingService {
         sourceMediaFile = mediaFile;
         temporaryVideoOnlyOutput = Files.createTempFile("scorepointer-video-only-", ".mp4").toFile();
         temporaryOutput = Files.createTempFile("scorepointer-recording-", ".mp4").toFile();
+        holdLastFrameUntilNanos = 0L;
 
         recording.set(true);
         int width = makeEven(Math.max(2, (int) Math.ceil(captureNode.getBoundsInLocal().getWidth())));
@@ -136,8 +150,16 @@ public class RecordingService {
             recorder.setVideoOption("tune", "zerolatency");
             recorder.start();
 
+            BufferedImage lastStableImage = null;
             while (recording.get()) {
-                BufferedImage image = snapshot(captureNode, width, height);
+                BufferedImage image;
+                long nowNanos = System.nanoTime();
+                if (lastStableImage != null && nowNanos < holdLastFrameUntilNanos) {
+                    image = lastStableImage;
+                } else {
+                    image = snapshot(captureNode, width, height);
+                    lastStableImage = image;
+                }
                 Frame frame = converter.convert(image);
                 recorder.setTimestamp(frameNumber * 1_000_000L / FPS);
                 recorder.record(frame);

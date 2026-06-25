@@ -14,7 +14,7 @@ ScorePointer is a monolithic Spring Boot desktop application that uses JavaFX to
 - Use a soft elliptical gradient highlight sized for one approximate measure area.
 - Enable `Record` only after both PDF and multimedia are loaded.
 - Start recording after a `3, 2, 1` countdown, automatically restart/play the multimedia, and highlight the first measure.
-- Stop recording, choose the output file name and location immediately, and export the result as an MP4 file with a progress bar and estimated time left.
+- Stop recording, choose the output file name and location immediately, and export only the PDF/media content area as an MP4 file with a progress bar and estimated time left.
 
 ## Important implementation note about measures
 
@@ -82,12 +82,13 @@ JavaFX Media handles common formats such as MP3, WAV, AAC/M4A, MP4/M4V/MOV depen
 
 ## Recording behavior
 
-The recorder captures the ScorePointer window content, including:
+The recorder captures only the lesson content area, including:
 
 - PDF preview
 - current highlight
 - media mini-player
-- UI overlays
+
+It intentionally does not capture the application controls such as the top toolbar, Record/Stop button, page indicator/slider, Load PDF, or Load multimedia buttons.
 
 Audio is taken from the loaded multimedia file and encoded into the MP4 recording. For best sync, the app restarts the multimedia from `00:00` right after the countdown and starts recording at the same moment.
 
